@@ -29,6 +29,10 @@ const (
 	svcb_RESERVED SVCBKey = 65535
 )
 
+// SVCB_SCION carries SCION ISD-ASN,host addresses in a SVCB/HTTPS record.
+// draft-john-scion-svcb-00 (Private Use until IANA assignment)
+const SVCB_SCION SVCBKey = 65280
+
 var svcbKeyToStringMap = map[SVCBKey]string{
 	SVCB_MANDATORY:       "mandatory",
 	SVCB_ALPN:            "alpn",
@@ -39,6 +43,7 @@ var svcbKeyToStringMap = map[SVCBKey]string{
 	SVCB_IPV6HINT:        "ipv6hint",
 	SVCB_DOHPATH:         "dohpath",
 	SVCB_OHTTP:           "ohttp",
+	SVCB_SCION:           "scion",
 }
 
 var svcbStringToKeyMap = reverseSVCBKeyMap(svcbKeyToStringMap)
@@ -205,6 +210,8 @@ func makeSVCBKeyValue(key SVCBKey) SVCBKeyValue {
 		return new(SVCBDoHPath)
 	case SVCB_OHTTP:
 		return new(SVCBOhttp)
+	case SVCB_SCION:
+		return new(SVCBScion)
 	case svcb_RESERVED:
 		return nil
 	default:
