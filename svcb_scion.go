@@ -163,7 +163,10 @@ func (s *SVCBScion) unpack(b []byte) error {
 		copy(hostBuf[:], b[i+8:i+24])
 		host := netip.AddrFrom16(hostBuf).Unmap()
 
-		addrs = append(addrs, SCIONAddr{ISD: isd, ASN: asn, Host: host})
+		// Wire values carry no parsed text form to preserve, so rendering
+		// follows the canonical SCION convention (scionproto addr.AS.String()):
+		// ASNs >= 2^32 print as three hex groups, smaller ones in decimal.
+		addrs = append(addrs, SCIONAddr{ISD: isd, ASN: asn, Host: host, hexASN: asn >= 1<<32})
 	}
 	s.Addrs = addrs
 	return nil
