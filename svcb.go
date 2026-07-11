@@ -33,6 +33,11 @@ const (
 // draft-john-scion-svcb-00 (Private Use until IANA assignment)
 const SVCB_SCION SVCBKey = 65280
 
+// SVCB_SCION_POLICY carries SCION path-selection policy hints in a
+// SVCB/HTTPS record. draft-john-scion-svcb (Private Use until IANA
+// assignment)
+const SVCB_SCION_POLICY SVCBKey = 65281
+
 var svcbKeyToStringMap = map[SVCBKey]string{
 	SVCB_MANDATORY:       "mandatory",
 	SVCB_ALPN:            "alpn",
@@ -44,6 +49,7 @@ var svcbKeyToStringMap = map[SVCBKey]string{
 	SVCB_DOHPATH:         "dohpath",
 	SVCB_OHTTP:           "ohttp",
 	SVCB_SCION:           "scion",
+	SVCB_SCION_POLICY:    "scion-policy",
 }
 
 var svcbStringToKeyMap = reverseSVCBKeyMap(svcbKeyToStringMap)
@@ -212,6 +218,8 @@ func makeSVCBKeyValue(key SVCBKey) SVCBKeyValue {
 		return new(SVCBOhttp)
 	case SVCB_SCION:
 		return new(SVCBScion)
+	case SVCB_SCION_POLICY:
+		return new(SVCBScionPolicy)
 	case svcb_RESERVED:
 		return nil
 	default:
