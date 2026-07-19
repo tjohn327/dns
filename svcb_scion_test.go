@@ -94,7 +94,7 @@ func TestSVCBScion(t *testing.T) {
 	}
 
 	parsed := new(SVCBScion)
-	if err := parsed.parse(`1-150\,10.20.3.215`); err != nil {
+	if err := parsed.parse(`1-150\\,10.20.3.215`); err != nil {
 		t.Fatalf("parse() unexpected error: %v", err)
 	}
 	want := []SCIONAddr{{ISD: 1, ASN: 150, Host: netip.MustParseAddr("10.20.3.215")}}
@@ -102,8 +102,8 @@ func TestSVCBScion(t *testing.T) {
 		t.Fatalf("parse() = %+v, want %+v", parsed.Addrs, want)
 	}
 
-	if str := parsed.String(); str != `1-150\,10.20.3.215` {
-		t.Fatalf("String() = %q, want %q", str, `1-150\,10.20.3.215`)
+	if str := parsed.String(); str != `1-150\\,10.20.3.215` {
+		t.Fatalf("String() = %q, want %q", str, `1-150\\,10.20.3.215`)
 	}
 }
 
@@ -118,7 +118,7 @@ func TestSVCBScionMalformedWire(t *testing.T) {
 }
 
 func TestSVCBScionZoneRoundTrip(t *testing.T) {
-	s := `x.scion. 300 IN SVCB 1 . alpn=h3 scion=1-150\,10.20.3.215`
+	s := `x.scion. 300 IN SVCB 1 . alpn=h3 scion=1-150\\,10.20.3.215`
 	rr, err := NewRR(s)
 	if err != nil {
 		t.Fatalf("NewRR(%q) unexpected error: %v", s, err)
@@ -235,7 +235,7 @@ func TestSCIONASNRenderThreshold(t *testing.T) {
 // agree. DeepEqual works because these vectors use the canonical text forms,
 // so parse-derived and threshold-derived hexASN coincide.
 func TestSVCBScionMultiAddr(t *testing.T) {
-	const pres = `1-150\,10.20.3.215,1-ff00:0:110\,2001:db8::1`
+	const pres = `1-150\\,10.20.3.215,1-ff00:0:110\\,2001:db8::1`
 	wire, err := hex.DecodeString(
 		"0001" + "000000000096" + "00000000000000000000ffff0a1403d7" +
 			"0001" + "ff0000000110" + "20010db8000000000000000000000001")
@@ -299,4 +299,67 @@ func TestSCIONAddrUnspecifiedHostAccepted(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSVCBScionPresentationVectorsDraft02 encodes the "Presentation Decoding
+// Vectors" of draft-john-scion-svcb-02 verbatim. RFC 9460 decodes a
+// presentation value in two stages: character-string decoding (Appendix A)
+// then value-list decoding (Appendix A.1). The "\," that the value-list stage
+// must see is therefore written "\\," in a zone file; a single "\," decodes to
+// a bare comma at the first stage and splits the address into fragments, which
+// makes the record malformed.
+func TestSVCBScionPresentationVectorsDraft02(t *testing.T) {
+	v4 := SCIONAddr{ISD: 1, ASN: 150, Host: netip.MustParseAddr("10.20.3.215")}
+	v6 := SCIONAddr{ISD: 1, ASN: 0xff0000000110, Host: netip.MustParseAddr("2001:db8::1"), hexASN: true}
+
+	t.Run("single address", func(t *testing.T) {
+		s := new(SVCBScion)
+		if err := s.parse(`1-150\\,10.20.3.215`); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if want := []SCIONAddr{v4}; !reflect.DeepEqual(s.Addrs, want) {
+			t.Fatalf("parse = %+v, want %+v", s.Addrs, want)
+		}
+		if got, want := s.String(), `1-150\\,10.20.3.215`; got != want {
+			t.Fatalf("String() = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("two addresses", func(t *testing.T) {
+		s := new(SVCBScion)
+		if err := s.parse(`1-150\\,10.20.3.215,1-ff00:0:110\\,2001:db8::1`); err != nil {
+			t.Fatalf("parse: %v", err)
+		}
+		if want := []SCIONAddr{v4, v6}; !reflect.DeepEqual(s.Addrs, want) {
+			t.Fatalf("parse = %+v, want %+v", s.Addrs, want)
+		}
+		if got, want := s.String(), `1-150\\,10.20.3.215,1-ff00:0:110\\,2001:db8::1`; got != want {
+			t.Fatalf("String() = %q, want %q", got, want)
+		}
+	})
+
+	// Third vector: a single "\," does not survive character-string decoding,
+	// so the comma splits the value into [1-150] and [10.20.3.215], neither of
+	// which is a SCION address. The record MUST be entirely ignored.
+	t.Run("single backslash is malformed", func(t *testing.T) {
+		s := new(SVCBScion)
+		if err := s.parse(`1-150\,10.20.3.215`); err == nil {
+			t.Fatalf("parse(`1-150\\\\,10.20.3.215`) = %+v, want error (malformed per draft-02)", s.Addrs)
+		}
+	})
+
+	t.Run("zone round trip", func(t *testing.T) {
+		in := `x.scion. 300 IN SVCB 1 . alpn=h3 scion=1-150\\,10.20.3.215`
+		rr, err := NewRR(in)
+		if err != nil {
+			t.Fatalf("NewRR(%q): %v", in, err)
+		}
+		rr2, err := NewRR(rr.String())
+		if err != nil {
+			t.Fatalf("NewRR(rr.String()=%q): %v", rr.String(), err)
+		}
+		if !reflect.DeepEqual(rr, rr2) {
+			t.Fatalf("round trip mismatch:\n  %s\n  %s", rr.String(), rr2.String())
+		}
+	})
 }

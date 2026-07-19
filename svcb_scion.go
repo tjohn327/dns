@@ -10,7 +10,7 @@ import (
 )
 
 // SCIONAddr is a SCION ISD-ASN,host address as used by the "scion"
-// SvcParamKey (SVCB_SCION). See draft-john-scion-svcb-00.
+// SvcParamKey (SVCB_SCION). See draft-john-scion-svcb-02.
 //
 // The ASN may be written in the presentation format either as a plain
 // decimal number or as exactly three colon-separated groups of 1-4 hex
@@ -103,7 +103,7 @@ func (a SCIONAddr) String() string {
 
 // SVCBScion pair is used to convey SCION ISD-ASN,host addresses that may
 // be used to reach the SVCB/HTTPS record's Target over SCION.
-// See draft-john-scion-svcb-00 (Private Use until IANA assignment).
+// See draft-john-scion-svcb-02 (Private Use until IANA assignment).
 //
 // Basic use pattern for creating a scion option:
 //
@@ -172,9 +172,16 @@ func (s *SVCBScion) unpack(b []byte) error {
 	return nil
 }
 
-// String returns the presentation format of s: a comma-separated list of
-// SCIONAddr, with the comma inside each address (between AS and host)
-// escaped as "\," so the list can be unambiguously split again.
+// String returns the zone-file presentation format of s: a comma-separated
+// list of SCIONAddr.
+//
+// RFC 9460 decodes a presentation value in two stages -- character-string
+// decoding (Appendix A) and then value-list decoding (Appendix A.1) -- so the
+// "\," that the value-list stage must see has to survive the first stage. The
+// comma inside each SCION address (between AS and host) is therefore written
+// "\\," in a zone file, exactly as "alpn" doubly-escapes its embedded commas.
+// A single "\," would decode to a bare comma at the first stage and split the
+// address into fragments. See draft-john-scion-svcb-02, Presentation Format.
 func (s *SVCBScion) String() string {
 	var str strings.Builder
 	for i, a := range s.Addrs {
@@ -182,27 +189,37 @@ func (s *SVCBScion) String() string {
 			str.WriteByte(',')
 		}
 		astr := a.String()
-		str.Grow(len(astr) + 1)
+		str.Grow(len(astr) + 2)
 		for j := 0; j < len(astr); j++ {
-			e := astr[j]
-			if e == ',' || e == '\\' {
-				str.WriteByte('\\')
+			switch e := astr[j]; e {
+			// Doubly-escaped: zone "\\," -> char-string "\," -> item ",".
+			case ',':
+				str.WriteString(`\\,`)
+			// Zone "\\\\" -> char-string "\\" -> item "\".
+			case '\\':
+				str.WriteString(`\\\\`)
+			default:
+				str.WriteByte(e)
 			}
-			str.WriteByte(e)
 		}
 	}
 	return str.String()
 }
 
-// parse splits b on unescaped commas into SCIONAddr items. Unlike
-// SVCBAlpn (whose values are arbitrary binary blobs requiring a
-// doubly-escaped comma-list syntax), a SCIONAddr's presentation form is
-// plain text with a single internal comma, so a single level of
-// backslash-escaping is enough: a raw, unescaped "," in b always
-// separates addresses, while any escaped byte (via nextByte, so \DDD is
-// also honored) is taken literally as address text -- including a
-// backslash-escaped comma, which lets ParseSCIONAddr see its own
-// ISD-AS,host separator. Each item is then parsed by ParseSCIONAddr.
+// parse decodes b, the zone-file presentation value, into SCIONAddr items,
+// applying the two decoding stages of RFC 9460 in order: nextByte performs
+// character-string decoding (Appendix A, so \DDD and \X are honored), and the
+// result is then value-list decoded (Appendix A.1). A character-string-decoded
+// comma separates items; a character-string-decoded backslash introduces a
+// value-list escape whose next decoded byte ("," or "\") is taken literally as
+// address text, which is what lets ParseSCIONAddr see its own ISD-AS,host
+// separator.
+//
+// Consequently the inner comma must be written "\\," in a zone file. A single
+// "\," decodes to a bare comma in the first stage and therefore splits the
+// address into fragments that are not SCION addresses; such a record is
+// malformed and is rejected here so the caller ignores it entirely, per
+// draft-john-scion-svcb-02.
 func (s *SVCBScion) parse(b string) error {
 	if len(b) == 0 {
 		return errors.New("bad svcbscion: empty scion value")
@@ -211,7 +228,12 @@ func (s *SVCBScion) parse(b string) error {
 	var addrs []SCIONAddr
 	var item []byte
 	for p := 0; p < len(b); {
-		if b[p] == ',' {
+		c, q := nextByte(b, p)
+		if q == 0 {
+			return errors.New("bad svcbscion: unterminated escape")
+		}
+		p += q
+		if c == ',' {
 			if len(item) == 0 {
 				return errors.New("bad svcbscion: empty scion address")
 			}
@@ -221,14 +243,19 @@ func (s *SVCBScion) parse(b string) error {
 			}
 			addrs = append(addrs, addr)
 			item = nil
-			p++
 			continue
 		}
-		c, q := nextByte(b, p)
-		if q == 0 {
-			return errors.New("bad svcbscion: unterminated escape")
+		if c == '\\' {
+			dc, dq := nextByte(b, p)
+			if dq == 0 {
+				return errors.New("bad svcbscion: unterminated escape decoding comma-separated list")
+			}
+			if dc != '\\' && dc != ',' {
+				return errors.New("bad svcbscion: bad escaped character decoding comma-separated list")
+			}
+			p += dq
+			c = dc
 		}
-		p += q
 		item = append(item, c)
 	}
 	if len(item) == 0 {

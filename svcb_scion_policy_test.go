@@ -171,7 +171,7 @@ func TestSCIONPolicyUnitRendering(t *testing.T) {
 }
 
 func TestSCIONPolicyZoneRoundTrip(t *testing.T) {
-	in := `x.scion. 300 IN SVCB 1 . alpn=h3 scion=71-2:0:4a\,10.44.25.3 scion-policy=latency,maxlat=50ms`
+	in := `x.scion. 300 IN SVCB 1 . alpn=h3 scion=71-2:0:4a\\,10.44.25.3 scion-policy=latency,maxlat=50ms`
 	rr, err := NewRR(in)
 	if err != nil {
 		t.Fatalf("NewRR(%q): %v", in, err)
